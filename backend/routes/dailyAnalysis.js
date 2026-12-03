@@ -1,4 +1,5 @@
-﻿"use strict";
+﻿
+"use strict";
 
 const express = require("express");
 const mongoose = require("mongoose");
@@ -23,11 +24,18 @@ function protect(req, res, next) {
       });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET
+    );
 
-    const userId = decoded.userId || decoded.id || decoded._id;
+    const userId =
+      decoded.userId || decoded.id || decoded._id;
 
-    if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+    if (
+      !userId ||
+      !mongoose.Types.ObjectId.isValid(userId)
+    ) {
       return res.status(401).json({
         success: false,
         message: "Invalid authentication token.",
@@ -45,10 +53,13 @@ function protect(req, res, next) {
 }
 
 // GET /api/daily-analysis
-// GET /api/daily-analysis/:habitId
 router.get("/", protect, async (req, res, next) => {
   try {
-    const result = await getDailyHabitAnalysis(req.userId);
+    const result = await getDailyHabitAnalysis(
+      req.userId,
+      null,
+      "Asia/Kolkata"
+    );
 
     return res.status(200).json({
       success: true,
@@ -59,6 +70,7 @@ router.get("/", protect, async (req, res, next) => {
   }
 });
 
+// GET /api/daily-analysis/:habitId
 router.get("/:habitId", protect, async (req, res, next) => {
   try {
     const { habitId } = req.params;
@@ -72,7 +84,8 @@ router.get("/:habitId", protect, async (req, res, next) => {
 
     const result = await getDailyHabitAnalysis(
       req.userId,
-      habitId
+      habitId,
+      "Asia/Kolkata"
     );
 
     return res.status(200).json({

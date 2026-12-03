@@ -6,78 +6,129 @@ const router = express.Router();
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
-const SYSTEM_PROMPT = `
-You are a helpful AI Coach inside a habit-tracking app.
-
-Answer questions clearly, naturally, and practically.
-Help users build positive habits, improve productivity,
-learn programming, and understand general topics.
-
-Do not pretend to know the user's saved habits or personal data.
-Do not invent current news, weather, prices, or other live facts.
-You do not have live web search enabled in this version.
-If a question requires current information, explain that limitation.
-Keep answers friendly and easy to understand.
-`;
-
 router.post("/chat", async (req, res) => {
   try {
     if (!GROQ_API_KEY) {
-      return res.status(500).json({
-        message: "GROQ_API_KEY is missing from backend/.env.",
+      return res.status(503).json({
+        success: false,
+        message: "GROQ_API_KEY is not configured."
       });
     }
 
-    const { message, history = [] } = req.body || {};
+    const {
+      message,
+      habits = [],
+      history = []
+    } = req.body || {};
 
     if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
-        message: "Please enter a message.",
+        success: false,
+        message: "Please enter a message."
       });
     }
 
-    if (message.length > 4000) {
+    if (!Array.isArray(habits) || !Array.isArray(history)) {
       return res.status(400).json({
-        message: "Message is too long. Please shorten it.",
+        success: false,
+        message: "Invalid chat data."
       });
     }
+
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata"
+    }).format(new Date());
+
+    const habitData = habits.map((habit) => {
+      const dates = Array.isArray(habit.completedDates)
+        ? habit.completedDates
+        : [];
+
+      return {
+        name: habit.name || habit.title || "Unknown",
+        category: habit.category || "Other",
+        frequency: habit.frequency || "Daily",
+        completedToday: dates.includes(today),
+        totalCompletions: dates.length,
+        currentStreak: habit.currentStreak || 0
+      };
+    });
+
+    const completedToday = habitData.filter(
+      habit => habit.completedToday
+    ).length;
+
+    const completionRate = habits.length
+      ? Math.round((completedToday / habits.length) * 100)
+      : 0;
+
+    const systemPrompt = `
+You are an intelligent AI Habit Coach.
+
+Your job is to help users:
+- Build positive habits.
+- Improve consistency and productivity.
+- Understand their habit performance.
+- Overcome procrastination.
+- Stay motivated.
+- Improve their daily routines.
+
+TODAY'S DATE:
+${today}
+
+USER'S HABIT DATA:
+${JSON.stringify(habitData, null, 2)}
+
+USER STATISTICS:
+Total habits: ${habits.length}
+Completed today: ${completedToday}
+Today's completion rate: ${completionRate}%
+
+IMPORTANT RULES:
+
+1. Give personalized feedback using the supplied habit data.
+2. Do not just repeat the stored database information.
+3. Explain what the user's progress means.
+4. Give practical suggestions and achievable daily targets.
+5. If a user asks for motivation, respond like a supportive coach.
+6. If the user asks a general question, answer it normally.
+7. Never invent user statistics.
+8. If no habits exist, suggest starting with one small habit.
+9. Keep responses friendly, clear and concise.
+10. Use emojis occasionally.
+`;
 
     const messages = [
       {
         role: "system",
-        content: SYSTEM_PROMPT,
-      },
+        content: systemPrompt
+      }
     ];
 
-    if (Array.isArray(history)) {
-      history
-        .filter(
-          (item) =>
-            item &&
-            ["user", "ai"].includes(item.sender) &&
-            typeof item.text === "string"
-        )
-        .slice(-10)
-        .forEach((item) => {
-          messages.push({
-            role: item.sender === "ai" ? "assistant" : "user",
-            content: item.text.slice(0, 4000),
-          });
+    history
+      .filter(item =>
+        item &&
+        ["user", "ai", "assistant"].includes(item.sender) &&
+        typeof item.text === "string"
+      )
+      .slice(-10)
+      .forEach(item => {
+        messages.push({
+          role: item.sender === "user" ? "user" : "assistant",
+          content: item.text.slice(0, 3000)
         });
-    }
+      });
 
-    // Prevent duplicate current messages in the conversation history.
+    // Add current message only if not already in history.
     const last = messages[messages.length - 1];
 
     if (
-      last.role === "user" &&
-      last.content === message.trim()
+      last.role !== "user" ||
+      last.content !== message.trim()
     ) {
-      // The current message is already present.
-    } else {
       messages.push({
         role: "user",
-        content: message.trim(),
+        content: message.trim()
       });
     }
 
@@ -87,53 +138,50 @@ router.post("/chat", async (req, res) => {
         method: "POST",
         headers: {
           Authorization: `Bearer ${GROQ_API_KEY}`,
-          "Content-Type": "application/json",
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           model: "openai/gpt-oss-120b",
           messages,
           max_completion_tokens: 1200,
-          temperature: 0.7,
+          temperature: 0.7
         }),
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(45000)
       }
     );
 
     const data = await response.json();
 
     if (!response.ok) {
-      console.error(
-        "Groq API error:",
-        data?.error?.message || response.status
-      );
+      console.error("Groq error:", data?.error?.message);
 
       return res.status(502).json({
-        message:
-          "The AI service could not answer. Please try again.",
+        success: false,
+        message: "AI service failed. Please try again."
       });
     }
 
-    const reply =
-      data?.choices?.[0]?.message?.content?.trim();
+    const reply = data?.choices?.[0]?.message?.content?.trim();
 
     if (!reply) {
       return res.status(502).json({
-        message: "The AI returned an empty response.",
+        success: false,
+        message: "AI generated an empty response."
       });
     }
 
     return res.json({
+      success: true,
       reply,
-      grounded: false,
+      grounded: true
     });
+
   } catch (error) {
-    console.error("Groq chat error:", error.message);
+    console.error("CHATBOT ERROR:", error.message);
 
     return res.status(500).json({
-      message:
-        error.name === "TimeoutError"
-          ? "The AI took too long to respond."
-          : "Unable to reach the AI service. Check your internet connection.",
+      success: false,
+      message: "Unable to generate AI feedback."
     });
   }
 });

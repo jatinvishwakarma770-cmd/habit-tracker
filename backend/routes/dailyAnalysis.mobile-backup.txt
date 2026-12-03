@@ -1,0 +1,849 @@
+
+import React, { useCallback, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { Stack, router, useFocusEffect } from "expo-router";
+import { useAuth } from "@/context/AuthContext";
+
+const API_URL = "https://habit-tracker-n3gw.onrender.com";
+
+type TodayStatus = {
+  key: string;
+  label?: string;
+};
+
+type HabitMetrics = {
+  totalRecorded: number;
+  completedCount: number;
+  missedCount: number;
+  completionRate: number | null;
+  completionRatePercent: number | null;
+  currentStreak: number;
+  recent?: {
+    completedDays?: number;
+    missedDays?: number;
+    completionRate?: number | null;
+  };
+};
+
+type HabitFeedback = {
+  status: string;
+  headline: string;
+  message: string;
+  action?: string;
+  motivation?: string;
+  tips?: string[];
+};
+
+type AnalyzedHabit = {
+  habitId: string;
+  title: string;
+  category: string;
+  frequency: string;
+  analyzedAt: string;
+  todayStatus: TodayStatus;
+  metrics: HabitMetrics;
+  feedback: HabitFeedback;
+};
+
+type AnalysisResponse = {
+  generatedAt: string;
+  habitCount: number;
+  summary: {
+    completed: number;
+    missed: number;
+    pending: number;
+    notScheduled: number;
+  };
+  habits: AnalyzedHabit[];
+};
+
+function statusLabel(key?: string) {
+  switch (key) {
+    case "completed":
+      return "Completed";
+    case "missed":
+      return "Missed";
+    case "pending":
+      return "Pending";
+    case "not_scheduled":
+      return "Not scheduled";
+    default:
+      return key || "Unknown";
+  }
+}
+
+function statusColor(key?: string) {
+  switch (key) {
+    case "completed":
+      return "#91C99A";
+    case "missed":
+      return "#E58A83";
+    case "pending":
+      return "#E4C477";
+    default:
+      return "#A0AAA0";
+  }
+}
+
+function percent(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) {
+    return "Not enough data";
+  }
+
+  // The backend's percentage field is already expressed as 0–100.
+  return `${Math.round(value)}%`;
+}
+
+export default function DailyAnalysisScreen() {
+  const { token } = useAuth();
+
+  const [analysis, setAnalysis] =
+    useState<AnalysisResponse | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadAnalysis = useCallback(
+    async (isRefresh = false) => {
+      if (!token) {
+        setAnalysis(null);
+        setError("Please log in to view your daily analysis.");
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      setError("");
+
+      try {
+        const response = await fetch(
+          `${API_URL}/api/daily-analysis`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/json",
+            },
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            result?.message ||
+              `Unable to load analysis (${response.status}).`
+          );
+        }
+
+        if (
+          !result?.success ||
+          !result?.data ||
+          !Array.isArray(result.data.habits)
+        ) {
+          throw new Error(
+            "The server returned an unexpected analysis response."
+          );
+        }
+
+        setAnalysis(result.data as AnalysisResponse);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Something went wrong while loading analysis."
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [token]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAnalysis();
+    }, [loadAnalysis])
+  );
+
+  if (loading && !analysis) {
+    return (
+      <View style={styles.centered}>
+        <Stack.Screen options={{ headerShown: false }} />
+
+        <ActivityIndicator size="large" color="#91B99A" />
+
+        <Text style={styles.loadingText}>
+          Analyzing your habit history...
+        </Text>
+      </View>
+    );
+  }
+
+  if (error && !analysis) {
+    return (
+      <View style={styles.centered}>
+        <Stack.Screen options={{ headerShown: false }} />
+
+        <Text style={styles.errorTitle}>
+          Analysis unavailable
+        </Text>
+
+        <Text style={styles.errorText}>{error}</Text>
+
+        <Pressable
+          style={styles.primaryButton}
+          onPress={() => loadAnalysis()}
+        >
+          <Text style={styles.primaryButtonText}>
+            Try again
+          </Text>
+        </Pressable>
+
+        <Pressable
+          style={styles.backButton}
+          onPress={() => router.back()}
+        >
+          <Text style={styles.backButtonText}>
+            Go back
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const summary = analysis?.summary ?? {
+    completed: 0,
+    missed: 0,
+    pending: 0,
+    notScheduled: 0,
+  };
+
+  return (
+    <View style={styles.screen}>
+      <Stack.Screen options={{ headerShown: false }} />
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadAnalysis(true)}
+            tintColor="#91B99A"
+          />
+        }
+      >
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => router.back()}
+            style={styles.backCircle}
+          >
+            <Text style={styles.backArrow}>‹</Text>
+          </Pressable>
+
+          <Text style={styles.eyebrow}>
+            YOUR ROUTINE
+          </Text>
+
+          <Text style={styles.title}>
+            Daily Analysis
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Understand your check-ins and find practical ways to improve.
+          </Text>
+        </View>
+
+        {error ? (
+          <View style={styles.warningCard}>
+            <Text style={styles.warningText}>
+              Refresh warning: {error}
+            </Text>
+          </View>
+        ) : null}
+
+        <Text style={styles.sectionTitle}>
+          TODAY AT A GLANCE
+        </Text>
+
+        <View style={styles.summaryGrid}>
+          <SummaryCard
+            label="Completed"
+            value={summary.completed}
+            color="#91C99A"
+          />
+
+          <SummaryCard
+            label="Missed"
+            value={summary.missed}
+            color="#E58A83"
+          />
+
+          <SummaryCard
+            label="Pending"
+            value={summary.pending}
+            color="#E4C477"
+          />
+
+          <SummaryCard
+            label="Not scheduled"
+            value={summary.notScheduled}
+            color="#A0AAA0"
+          />
+        </View>
+
+        <View style={styles.infoCard}>
+          <Text style={styles.infoTitle}>
+            About this analysis
+          </Text>
+
+          <Text style={styles.infoText}>
+            These insights are based on your recorded habit history.
+            Feedback describes consistency patterns; it is not a
+            guarantee of future results.
+          </Text>
+
+          {analysis?.generatedAt ? (
+            <Text style={styles.generatedText}>
+              Updated{" "}
+              {new Date(analysis.generatedAt).toLocaleString()}
+            </Text>
+          ) : null}
+        </View>
+
+        <Text style={styles.sectionTitle}>
+          HABIT INSIGHTS ({analysis?.habitCount ?? 0})
+        </Text>
+
+        {analysis?.habits.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>
+              No active habits yet
+            </Text>
+
+            <Text style={styles.emptyText}>
+              Add a habit and record your check-ins to begin building
+              your analysis.
+            </Text>
+
+            <Pressable
+              style={styles.primaryButton}
+              onPress={() => router.push("/add-habit")}
+            >
+              <Text style={styles.primaryButtonText}>
+                Add a habit
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {analysis?.habits.map((habit) => {
+          const feedback = habit.feedback;
+          const metrics = habit.metrics;
+          const status = habit.todayStatus?.key;
+
+          return (
+            <View
+              key={habit.habitId}
+              style={styles.habitCard}
+            >
+              <View style={styles.habitTop}>
+                <View style={styles.habitHeading}>
+                  <Text style={styles.habitCategory}>
+                    {habit.category || "Other"} ·{" "}
+                    {habit.frequency || "Daily"}
+                  </Text>
+
+                  <Text style={styles.habitTitle}>
+                    {habit.title}
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.statusBadge,
+                    {
+                      borderColor: statusColor(status),
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
+                      { color: statusColor(status) },
+                    ]}
+                  >
+                    {statusLabel(status)}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.metricsRow}>
+                <Metric
+                  label="Completion"
+                  value={percent(metrics?.completionRatePercent)}
+                />
+
+                <Metric
+                  label="Current streak"
+                  value={`${metrics?.currentStreak ?? 0} day(s)`}
+                />
+
+                <Metric
+                  label="Recorded days"
+                  value={`${metrics?.totalRecorded ?? 0}`}
+                />
+              </View>
+
+              {feedback ? (
+                <View style={styles.feedbackBox}>
+                  <Text style={styles.feedbackHeadline}>
+                    {feedback.headline || "Habit feedback"}
+                  </Text>
+
+                  <Text style={styles.feedbackMessage}>
+                    {feedback.message}
+                  </Text>
+
+                  {feedback.action ? (
+                    <View style={styles.actionBox}>
+                      <Text style={styles.actionLabel}>
+                        NEXT STEP
+                      </Text>
+
+                      <Text style={styles.actionText}>
+                        {feedback.action}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {feedback.motivation ? (
+                    <Text style={styles.motivationText}>
+                      {feedback.motivation}
+                    </Text>
+                  ) : null}
+
+                  {feedback.tips?.length ? (
+                    <View style={styles.tipsContainer}>
+                      <Text style={styles.tipsTitle}>
+                        Helpful tips
+                      </Text>
+
+                      {feedback.tips.map((tip, index) => (
+                        <View
+                          key={`${habit.habitId}-tip-${index}`}
+                          style={styles.tipRow}
+                        >
+                          <Text style={styles.tipBullet}>•</Text>
+
+                          <Text style={styles.tipText}>
+                            {tip}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
+
+        <Pressable
+          style={styles.refreshButton}
+          onPress={() => loadAnalysis(true)}
+          disabled={refreshing}
+        >
+          <Text style={styles.refreshButtonText}>
+            {refreshing ? "Refreshing..." : "Refresh analysis"}
+          </Text>
+        </Pressable>
+      </ScrollView>
+    </View>
+  );
+}
+
+function SummaryCard({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: string;
+}) {
+  return (
+    <View style={styles.summaryCard}>
+      <Text style={[styles.summaryValue, { color }]}>
+        {value}
+      </Text>
+
+      <Text style={styles.summaryLabel}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+function Metric({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
+  return (
+    <View style={styles.metric}>
+      <Text style={styles.metricValue}>
+        {value}
+      </Text>
+
+      <Text style={styles.metricLabel}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: "#101311",
+  },
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    padding: 20,
+    paddingTop: 58,
+    paddingBottom: 45,
+  },
+  centered: {
+    flex: 1,
+    backgroundColor: "#101311",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 25,
+  },
+  loadingText: {
+    color: "#A6B0A6",
+    fontSize: 13,
+    marginTop: 15,
+  },
+  header: {
+    marginBottom: 28,
+  },
+  backCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#303731",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 23,
+  },
+  backArrow: {
+    color: "#D7E2D4",
+    fontSize: 30,
+    lineHeight: 33,
+  },
+  eyebrow: {
+    color: "#91B99A",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 2,
+  },
+  title: {
+    color: "#E5EBE4",
+    fontSize: 30,
+    fontWeight: "800",
+    marginTop: 7,
+  },
+  subtitle: {
+    color: "#89928A",
+    fontSize: 13,
+    lineHeight: 20,
+    marginTop: 8,
+  },
+  sectionTitle: {
+    color: "#A6B0A6",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+    marginBottom: 13,
+    marginTop: 7,
+  },
+  summaryGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 20,
+  },
+  summaryCard: {
+    width: "48%",
+    flexGrow: 1,
+    backgroundColor: "#171C18",
+    borderWidth: 1,
+    borderColor: "#303731",
+    borderRadius: 16,
+    padding: 16,
+    minHeight: 92,
+    justifyContent: "center",
+  },
+  summaryValue: {
+    fontSize: 27,
+    fontWeight: "800",
+  },
+  summaryLabel: {
+    color: "#89928A",
+    fontSize: 11,
+    marginTop: 5,
+  },
+  infoCard: {
+    backgroundColor: "#182019",
+    borderColor: "#354238",
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 15,
+    marginBottom: 26,
+  },
+  infoTitle: {
+    color: "#D7E2D4",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  infoText: {
+    color: "#A6B0A6",
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 7,
+  },
+  generatedText: {
+    color: "#778078",
+    fontSize: 10,
+    marginTop: 10,
+  },
+  habitCard: {
+    backgroundColor: "#171C18",
+    borderWidth: 1,
+    borderColor: "#303731",
+    borderRadius: 19,
+    padding: 15,
+    marginBottom: 14,
+  },
+  habitTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  habitHeading: {
+    flex: 1,
+  },
+  habitCategory: {
+    color: "#91B99A",
+    fontSize: 10,
+    fontWeight: "700",
+    marginBottom: 6,
+  },
+  habitTitle: {
+    color: "#E5EBE4",
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  statusBadge: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  statusText: {
+    fontSize: 9,
+    fontWeight: "800",
+  },
+  metricsRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 18,
+    marginBottom: 15,
+  },
+  metric: {
+    flex: 1,
+    backgroundColor: "#101411",
+    borderRadius: 11,
+    padding: 9,
+  },
+  metricValue: {
+    color: "#D7E2D4",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  metricLabel: {
+    color: "#778078",
+    fontSize: 9,
+    lineHeight: 13,
+    marginTop: 5,
+  },
+  feedbackBox: {
+    borderTopWidth: 1,
+    borderTopColor: "#303731",
+    paddingTop: 14,
+  },
+  feedbackHeadline: {
+    color: "#D7E2D4",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  feedbackMessage: {
+    color: "#A6B0A6",
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 7,
+  },
+  actionBox: {
+    backgroundColor: "#202A21",
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 13,
+  },
+  actionLabel: {
+    color: "#91B99A",
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+  },
+  actionText: {
+    color: "#D7E2D4",
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 5,
+  },
+  motivationText: {
+    color: "#91B99A",
+    fontSize: 11,
+    lineHeight: 17,
+    fontStyle: "italic",
+    marginTop: 12,
+  },
+  tipsContainer: {
+    marginTop: 15,
+  },
+  tipsTitle: {
+    color: "#D7E2D4",
+    fontSize: 11,
+    fontWeight: "800",
+    marginBottom: 8,
+  },
+  tipRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    marginBottom: 7,
+  },
+  tipBullet: {
+    color: "#91B99A",
+    fontSize: 15,
+  },
+  tipText: {
+    flex: 1,
+    color: "#A6B0A6",
+    fontSize: 11,
+    lineHeight: 17,
+  },
+  emptyCard: {
+    backgroundColor: "#171C18",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#303731",
+    padding: 20,
+    alignItems: "flex-start",
+  },
+  emptyTitle: {
+    color: "#E5EBE4",
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  emptyText: {
+    color: "#A6B0A6",
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 8,
+    marginBottom: 15,
+  },
+  primaryButton: {
+    backgroundColor: "#91B99A",
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    marginTop: 18,
+  },
+  primaryButtonText: {
+    color: "#101311",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  backButton: {
+    padding: 12,
+    marginTop: 7,
+  },
+  backButtonText: {
+    color: "#A6B0A6",
+    fontSize: 12,
+  },
+  errorTitle: {
+    color: "#E5EBE4",
+    fontSize: 21,
+    fontWeight: "800",
+  },
+  errorText: {
+    color: "#A6B0A6",
+    textAlign: "center",
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 10,
+  },
+  warningCard: {
+    backgroundColor: "#30271A",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 15,
+  },
+  warningText: {
+    color: "#E4C477",
+    fontSize: 11,
+    lineHeight: 17,
+  },
+  refreshButton: {
+    borderWidth: 1,
+    borderColor: "#526B55",
+    borderRadius: 13,
+    paddingVertical: 14,
+    alignItems: "center",
+    marginTop: 8,
+    marginBottom: 20,
+  },
+  refreshButtonText: {
+    color: "#91B99A",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+});

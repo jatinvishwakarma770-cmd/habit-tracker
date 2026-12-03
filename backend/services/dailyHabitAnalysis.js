@@ -13,6 +13,30 @@ const {
 const RECENT_WINDOW_DAYS = 7;
 const MAX_STREAK_LOOKBACK_DAYS = 3650;
 const MIN_RECENT_RECORDS_FOR_STRONG_FEEDBACK = 3;
+const DEFAULT_TIMEZONE = "Asia/Kolkata";
+
+// -----------------------------------------------------
+// TIMEZONE HELPER
+// -----------------------------------------------------
+
+function getTodayDateKey(timeZone = DEFAULT_TIMEZONE) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const values = {};
+
+  for (const part of parts) {
+    if (part.type !== "literal") {
+      values[part.type] = part.value;
+    }
+  }
+
+  return `${values.year}-${values.month}-${values.day}`;
+}
 
 // -----------------------------------------------------
 // RECORDED HISTORY
@@ -44,9 +68,7 @@ function getKnownHistory(habit) {
 // TODAY'S STATUS
 // -----------------------------------------------------
 
-function getTodayStatus(habit, history) {
-  const today = dateKey(new Date());
-
+function getTodayStatus(habit, history, today) {
   if (!today || !isScheduled(habit, today)) {
     return {
       key: "not_scheduled",
@@ -71,7 +93,6 @@ function getTodayStatus(habit, history) {
     };
   }
 
-  // Never automatically mark the current day as missed.
   return {
     key: "pending",
     label: "Pending",
@@ -86,13 +107,12 @@ function getTodayStatus(habit, history) {
 function getRecentHistory(
   habit,
   history,
-  days = RECENT_WINDOW_DAYS
+  days = RECENT_WINDOW_DAYS,
+  today
 ) {
   const completed = [];
   const missed = [];
   const unknown = [];
-
-  const today = dateKey(new Date());
 
   if (!today || !Number.isInteger(days) || days <= 0) {
     return {
@@ -146,9 +166,7 @@ function getRecentHistory(
 // CURRENT STREAK
 // -----------------------------------------------------
 
-function getStreak(habit, history) {
-  const today = dateKey(new Date());
-
+function getStreak(habit, history, today) {
   if (!today) return 0;
 
   const createdDate =
@@ -355,18 +373,19 @@ function getFeedback(habit, metrics, recent, streak, todayStatus) {
 // ANALYZE ONE HABIT
 // -----------------------------------------------------
 
-function analyzeHabit(habit) {
+function analyzeHabit(habit, today) {
   const habitId = String(habit._id);
   const history = getKnownHistory(habit);
 
   const recent = getRecentHistory(
     habit,
     history,
-    RECENT_WINDOW_DAYS
+    RECENT_WINDOW_DAYS,
+    today
   );
 
-  const currentStreak = getStreak(habit, history);
-  const todayStatus = getTodayStatus(habit, history);
+  const currentStreak = getStreak(habit, history, today);
+  const todayStatus = getTodayStatus(habit, history, today);
 
   const metrics = {
     totalRecorded: history.totalRecorded,
@@ -407,8 +426,11 @@ function analyzeHabit(habit) {
 
 async function getDailyHabitAnalysis(
   userId,
-  requestedHabitId = null
+  requestedHabitId = null,
+  timeZone = DEFAULT_TIMEZONE
 ) {
+  const today = getTodayDateKey(timeZone);
+
   const habits = await Habit.find({
     user: userId,
     archived: false,
@@ -429,10 +451,14 @@ async function getDailyHabitAnalysis(
     throw error;
   }
 
-  const analyses = selectedHabits.map(analyzeHabit);
+  const analyses = selectedHabits.map((habit) =>
+    analyzeHabit(habit, today)
+  );
 
   return {
     generatedAt: new Date().toISOString(),
+    today,
+    timezone: timeZone,
     habitCount: analyses.length,
     summary: {
       completed: analyses.filter(
